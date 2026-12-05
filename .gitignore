@@ -16,3 +16,8 @@ build
 *.png
 *.webp
 *.gif
+
+# ...но иконки приложения (PWA) храним: они генерируются скриптом
+# scripts/generate-icons.mjs, это собственный рисунок, а не чужой референс.
+!public/icons/
+!public/icons/*.png
