@@ -1,0 +1,323 @@
+# ARCHITECTURE: данные «Кухонного таймера»
+
+> Документ описывает **фактическую** работу с данными в v1: где они лежат, в каком формате, когда читаются и пишутся.
+> Источники истины (в порядке приоритета): код `src/types.ts`, `src/storage.ts`, `src/auth.ts`, `src/presets.ts`, `src/context/TimerContext.tsx`, `src/context/AuthContext.tsx`.
+> Требования — `PRD.md` (§6, §12), оформление — `DESIGN.md`.
+
+## (а) Где хранятся данные
+
+**Только `localStorage` браузера.** Сервера, внешней БД, бэкенд-API, IndexedDB и cookie с состоянием в проекте нет.
+
+| Слой | Наличие в коде |
+|---|---|
+| `localStorage` браузера | да — единственное хранилище (`src/storage.ts`, `src/auth.ts`) |
+| Сервер / REST / GraphQL | нет |
+| Внешняя БД (Postgres, SQLite и т. п.) | нет |
+| IndexedDB / Cache API / cookie | нет |
+| Файлы на диске (экспорт/импорт) | нет |
+
+Следствия, зашитые в код:
+
+- всё состояние приложения при старте читается один раз функцией `loadState(userId)` (`src/storage.ts`) и далее живёт в памяти React (`useReducer` в `TimerProvider`);
+- любое изменение состояния сразу же записывается обратно в `localStorage` эффектами в `TimerProvider`;
+- «авторизация» — это тоже запись в `localStorage` (`users`, `session`), без сети;
+- запись обёрнута в `try/catch`: если хранилище недоступно (приватный режим, переполнение квоты), приложение продолжает работать в памяти, но данные после перезагрузки теряются.
+
+Префикс `<userId>` в ключах данных — это `User.id` из ключа `users` (UUID, `crypto.randomUUID()`), а не имя пользователя.
+
+## (б) Таблица ключей `localStorage`
+
+| Ключ | Что хранится | Формат | Когда читается | Когда пишется |
+|---|---|---|---|---|
+| `users` | Все зарегистрированные пользователи | `User[]` (JSON-массив) | Перед любой операцией входа/регистрации/сброса: `loadSession`, `registerUser`, `loginUser`, `findUser`, `resetPassword` (`src/auth.ts`); один раз при старте — из `loadSession` в `AuthProvider` | `registerUser` — дописывает нового пользователя; `resetPassword` — перезаписывает `password` существующей записи. Никогда не удаляется приложением |
+| `session` | Текущий вошедший пользователь | `{ "userId": string }` | Один раз при старте приложения: `AuthProvider` → `loadSession()` (значение проверяется по `users`: если такого `id` больше нет — сеанс считается отсутствующим) | `registerUser` и `loginUser` — через `saveSession`; удаляется `clearSession` по кнопке «Выйти». До первого входа ключа нет |
+| `customTimers.<userId>` | Свои таймеры пользователя | `CustomTimer[]` | При монтировании `TimerProvider` (`loadState`); если своего ключа нет — один раз из старых ключей (см. миграцию) | Эффект `saveCustomTimers` после каждого изменения `state.customTimers` (`ADD_CUSTOM`, `DELETE_CUSTOM`) |
+| `activeTimers.<userId>` | Запущенные/приостановленные/завершённые таймеры | `ActiveTimer[]` | При монтировании `TimerProvider` (`loadState` → `parseActiveTimers`); при этом просроченные таймеры помечаются `done` | Эффект `saveActiveTimers` после каждого изменения `state.activeTimers` (старт, пауза, продолжение, сброс/закрытие, финиш, запуск набора) |
+| `settings.<userId>` | Язык, вибрация, разрешение уведомлений, тема | объект `Settings` | При монтировании `TimerProvider` (`loadState` → `parseSettings` с подстановкой значений по умолчанию) | Эффект `saveSettings` после каждого изменения `state.settings` (язык, вибрация, тема, обновление `notificationPermission`) |
+| `sets.<userId>` | Наборы таймеров пользователя | `TimerSet[]` | При монтировании `TimerProvider` (`loadTimerSets`); **если ключа нет** — он один раз создаётся из `DEFAULT_TIMER_SETS` (`src/presets.ts`) и сразу записывается | Эффект `saveTimerSets` после создания/правки/удаления набора; и сразу при первичном заполнении. Пустой массив `[]` — существующий ключ, повторной заливки нет |
+
+**Старые ключи и миграция** (`LEGACY_KEYS` в `src/storage.ts`):
+
+| Новый ключ | Старые ключи (в порядке проверки) |
+|---|---|
+| `customTimers.<userId>` | `customTimers`, `kitchenTimer.customTimers` |
+| `activeTimers.<userId>` | `activeTimers`, `kitchenTimer.activeTimers` |
+| `settings.<userId>` | `settings`, `kitchenTimer.settings` |
+| `sets.<userId>` | — (старых ключей не было; вместо миграции — первичное заполнение из `DEFAULT_TIMER_SETS`) |
+
+Как работает `readWithMigration`: если персонального ключа ещё нет, ищется первый непустой старый ключ; его значение записывается в новый ключ, а старый ключ удаляется (однократный перенос, без потери данных). Данные попадают к **первому вошедшему** пользователю — именно он первым открывает приложение после обновления.
+
+**Не хранятся вовсе:** 10 пресетов (`PRESETS` в `src/presets.ts`, включая `nameEn`), встроенные наборы `TIMER_SETS`/`DEFAULT_TIMER_SETS`, список тем (`THEMES` в `src/themes.ts`), тексты интерфейса (`src/i18n.ts`), эмодзи блюд (`src/emoji.ts`) — всё это константы в коде.
+
+## (в) Структуры данных
+
+Типы — `src/types.ts`. Ниже по одному примеру JSON ровно в том виде, в котором значение лежит в `localStorage`.
+
+### User (`users`)
+
+```ts
+export interface User {
+  id: string;        // crypto.randomUUID()
+  username: string;  // как ввёл пользователь (trim), сравнение — без учёта регистра
+  password: string;  // как есть, без хеширования (заглушка, PRD §9 п.7)
+}
+```
+
+```json
+[{ "id": "6f1c2a9e-6f3c-4a5e-9d0b-2b7c1f0e4a11", "username": "Аня", "password": "1234" }]
+```
+
+### Session (`session`)
+
+```ts
+{ userId: string }
+```
+
+```json
+{ "userId": "6f1c2a9e-6f3c-4a5e-9d0b-2b7c1f0e4a11" }
+```
+
+Сеанс — просто ссылка на `User.id`: ни срока жизни, ни подписи, ни токена нет. При старте `loadSession()` дополнительно проверяет, что такой пользователь ещё есть в `users`.
+
+### Пресеты (в коде, `src/presets.ts`)
+
+```ts
+export interface Preset {
+  id: string;
+  name: string;       // русское название
+  nameEn: string;     // английское название
+  durationSec: number;
+}
+```
+
+```json
+[
+  { "id": "eggs-hard", "name": "Яйца вкрутую", "nameEn": "Hard-boiled eggs", "durationSec": 600 },
+  { "id": "chicken", "name": "Курица", "nameEn": "Chicken", "durationSec": 2100 }
+]
+```
+
+Полный список из 10 пресетов: `eggs-hard`, `eggs-soft`, `spaghetti`, `rice`, `buckwheat`, `potato-boiled`, `potato-fried`, `fish-oven`, `chicken`, `beet`. В `localStorage` пресеты не попадают — в наборах хранятся только их `id`.
+
+Встроенные наборы (`TIMER_SETS`, из них строится `DEFAULT_TIMER_SETS`):
+
+```json
+[
+  { "id": "dinner", "name": "Ужин", "timerIds": ["chicken", "potato-boiled", "rice"] },
+  { "id": "fish-dinner", "name": "Рыбный ужин", "timerIds": ["fish-oven", "potato-boiled", "beet"] }
+]
+```
+
+### CustomTimer (`customTimers.<userId>`)
+
+```ts
+export interface CustomTimer {
+  id: string;
+  name: string;
+  durationSec: number; // > 0
+}
+```
+
+```json
+[{ "id": "b41d0f8c-2f2a-4b57-8d64-90a0c1e2f333", "name": "Паста", "durationSec": 540 }]
+```
+
+### ActiveTimer (`activeTimers.<userId>`)
+
+```ts
+export type TimerStatus = 'running' | 'paused' | 'done';
+
+export interface ActiveTimer {
+  id: string;
+  name: string;
+  durationSec: number;
+  endTime: number;      // абсолютный момент окончания, мс с эпохи (Date.now() + durationSec * 1000)
+  pausedAt?: number;    // только у paused: когда поставили на паузу
+  remainingMs?: number; // только у paused/done: сколько осталось на момент паузы
+  status: TimerStatus;
+  isCustom?: boolean;
+}
+```
+
+```json
+[
+  {
+    "id": "0c5f7f1e-93b4-4a1f-9a0e-6d2f5c8b7a12",
+    "name": "Курица",
+    "durationSec": 2100,
+    "endTime": 1730000000000,
+    "status": "running",
+    "isCustom": false
+  },
+  {
+    "id": "7a1d2c3b-4e5f-4061-8273-9a0b1c2d3e4f",
+    "name": "Паста",
+    "durationSec": 540,
+    "endTime": 1730000100000,
+    "pausedAt": 1729999800000,
+    "remainingMs": 300000,
+    "status": "paused",
+    "isCustom": true
+  }
+]
+```
+
+Состояния и что лежит в полях:
+
+| `status` | `endTime` | `pausedAt` | `remainingMs` | Поведение отсчёта |
+|---|---|---|---|---|
+| `running` | актуальный момент окончания | нет | нет | `remaining = max(0, endTime − now)`; при `remaining <= 0` → `done` |
+| `paused` | остаётся прежним (не используется) | момент паузы | остаток на момент паузы | `remaining = remainingMs`; тика нет |
+| `done` | остаётся прежним | нет | `0` | показывается «Готово», отсчёт 0 |
+
+Переходы (редьюсер в `src/context/TimerContext.tsx`):
+
+- старт (`ADD_ACTIVE`, `ADD_ACTIVE_MANY`) → `running`, `endTime = now + durationSec * 1000`;
+- пауза (`PAUSE`) → `paused`, `pausedAt = now`, `remainingMs = endTime − now`; если остаток уже `<= 0` — сразу `done` с `remainingMs: 0`;
+- продолжение (`RESUME`) → `running`, `endTime = now + remainingMs`, `pausedAt`/`remainingMs` сбрасываются;
+- финиш (`FINISH`) → `done`, `remainingMs: 0` (срабатывает один раз, звук/вибрация/уведомление — по `settings`);
+- «Сбросить» и «Закрыть» (`REMOVE_ACTIVE`) → запись удаляется из массива.
+
+### TimerSet (`sets.<userId>`)
+
+```ts
+export interface TimerSet {
+  id: string;
+  name: string;        // один текст, до 24 символов, не переводится
+  timerIds: string[];  // id пресетов и/или id своих таймеров, минимум 2 при сохранении
+}
+```
+
+```json
+[
+  { "id": "dinner", "name": "Ужин", "timerIds": ["chicken", "potato-boiled", "rice"] },
+  { "id": "c29a3d1f-77b5-4b2e-8f30-1c2e3a4b5d6e", "name": "Завтрак", "timerIds": ["eggs-soft", "spaghetti"] }
+]
+```
+
+`timerIds` разрешаются в реальные таймеры функцией `resolveSetTimers(set, customTimers, lang)` (`src/presets.ts`): сначала ищется пресет по `id`, затем свой таймер по `id`; не найденные (удалённые из библиотеки) пропускаются. Набор с менее чем двумя разрешёнными таймерами не отображается, но остаётся в `sets.<userId>`.
+
+### Settings (`settings.<userId>`)
+
+```ts
+export type Lang = 'ru' | 'en';
+export type Theme = 'minimal' | 'food' | 'dream';
+export type PermissionState = 'granted' | 'denied' | 'default';
+
+export interface Settings {
+  lang: Lang;
+  vibration: boolean;
+  notificationPermission: PermissionState;
+  theme: Theme;
+}
+```
+
+```json
+{ "lang": "ru", "vibration": true, "notificationPermission": "default", "theme": "minimal" }
+```
+
+Значения по умолчанию (когда ключа нет или поле испорчено): `lang: 'ru'`, `vibration: true`, `notificationPermission: 'default'`, `theme: 'minimal'`.
+
+### Сводный тип состояния (`AppState`)
+
+```ts
+export interface AppState {
+  customTimers: CustomTimer[];
+  activeTimers: ActiveTimer[];
+  timerSets: TimerSet[];
+  settings: Settings;
+}
+```
+
+Провайдер принимает `userId`, поэтому ключи всегда персональные, а при смене пользователя `TimerProvider` перемонтируется (`key={user.id}` в `src/App.tsx`) и состояние перечитывается с нуля.
+
+## (г) Связи между сущностями
+
+```mermaid
+erDiagram
+  USER ||--o| SESSION : "session.userId"
+  USER ||--o{ CUSTOM_TIMER : "customTimers.<userId>"
+  USER ||--o{ ACTIVE_TIMER : "activeTimers.<userId>"
+  USER ||--o{ TIMER_SET : "sets.<userId>"
+  USER ||--|| SETTINGS : "settings.<userId>"
+  TIMER_SET }o--o{ PRESET : "timerIds"
+  TIMER_SET }o--o{ CUSTOM_TIMER : "timerIds"
+  PRESET ||--o{ ACTIVE_TIMER : "запуск (копия name/durationSec)"
+  CUSTOM_TIMER ||--o{ ACTIVE_TIMER : "запуск (копия name/durationSec)"
+```
+
+Текстом (то же самое, если Mermaid не рендерится):
+
+- `users[].id` ← `session.userId` (один текущий сеанс);
+- `users[].id` = суффикс `<userId>` во всех четырёх ключах данных — это и есть «привязка к пользователю»;
+- `sets.<userId>.timerIds[]` → `PRESETS[].id` (`src/presets.ts`) **или** `customTimers.<userId>[].id`;
+- `activeTimers.<userId>` — **не ссылка**, а копия: при запуске в `ActiveTimer` копируются `name`, `durationSec` и добавляется новый `id`. Поэтому запуск набора/пресета не ломается при последующем удалении своего таймера или правке набора, а один и тот же таймер может идти в нескольких экземплярах;
+- `settings.<userId>` ни на что не ссылается и ни от чего не зависит, кроме своего `userId`.
+
+## (д) Как данные переживают перезагрузку
+
+1. **Хранится момент окончания, а не остаток.** В `activeTimers` лежит `endTime` (мс с эпохи). При каждом рендере остаток пересчитывается как `endTime − Date.now()`, а `Date.now()` обновляется таймером каждые 250 мс. Поэтому F5, сворачивание вкладки, сон ноутбука и смена часового пояса не «съедают» и не добавляют время: после перезагрузки таймер показывает тот же момент окончания.
+2. **Старт и синхронизация «сейчас».** Перед запуском/паузой/продолжением вызывается `setNow(Date.now())`, так что карточка сразу показывает полное время, без секундного «перескока».
+3. **Просроченные таймеры при чтении.** `parseActiveTimers(value, now)`: таймер со `status: 'running'` и `endTime <= now` превращается в `{ status: 'done', remainingMs: 0 }` — при следующем открытии видна карточка «Готово» с кнопкой «Закрыть». Звук/вибрация/уведомление в этот момент **не** воспроизводятся (момент был пропущен).
+4. **Восстановление паузы.** `paused` без `remainingMs` (старые/битые данные) получает `remainingMs = max(0, endTime − (pausedAt ?? now))`.
+5. **Значения по умолчанию.** Если ключа нет или JSON не разбирается — используются: `[]` для `customTimers`/`activeTimers`, `DEFAULT_SETTINGS` для `settings`, встроенные «Ужин» и «Рыбный ужин» для `sets` (создаются и сразу сохраняются). Невалидные элементы массивов отбрасываются, а не роняют загрузку:
+   - `customTimers`: нужны `id`/`name` (string) и `durationSec` (number > 0);
+   - `activeTimers`: нужны `id`/`name` (string), `durationSec`/`endTime` (number) и допустимый `status`;
+   - `settings`: каждое поле проверяется отдельно, неправильное заменяется значением по умолчанию;
+   - `sets`: нужны `id`/`name` (string) и `timerIds` — массив строк.
+6. **Миграция старых ключей.** При первом открытии после обновления данные из `customTimers` / `activeTimers` / `settings` и их `kitchenTimer.*`-двойников переносятся в ключи первого вошедшего пользователя, старые ключи удаляются (см. раздел (б)).
+7. **Сеанс.** `session` в `localStorage` означает, что после F5 приложение открывается сразу на своих данных, без повторного ввода пароля.
+8. **Настройки и тема.** `settings.<userId>` читается при монтировании провайдера, тема применяется атрибутом `data-theme` на `<html>`; до входа принудительно ставится `minimal` (`AuthScreen`).
+9. **Запись.** Сохранение идёт эффектами сразу после изменения состояния (`useEffect` → `save*`), отдельной кнопки «Сохранить» нет. Единственное исключение — первичное заполнение `sets.<userId>`, которое происходит внутри чтения.
+10. **Разделение пользователей при смене.** Ключи разных `userId` не пересекаются; при «Выйти» → вход другим пользователем `TimerProvider` перемонтируется по `key`, читая только его ключи. Данные предыдущего пользователя при этом не удаляются.
+
+## (е) Ограничения
+
+1. **Пароли хранятся открытым текстом** (`users[].password`) — без хеширования, соли и сервера. Любой с доступом к профилю браузера (DevTools → Application → Local Storage) читает и пароли, и все данные. Это осознанная заглушка (PRD §9 п.7, §12), не для продакшена.
+2. **«Забыли пароль?» — не восстановление доступа:** письмо не отправляется, личность не проверяется, пароль просто перезаписывается по имени пользователя.
+3. **Сеанс подменяем:** `session` — обычная запись `{ userId }` в `localStorage`; её можно изменить вручную и «войти» под другим пользователем без пароля. Изоляция данных сделана префиксом ключа, а не правами доступа.
+4. **Данные живут в одном браузере и одном профиле.** Другой браузер, другое устройство, режим инкогнито (после закрытия) и другой профиль ОС — это разные хранилища: там будет пусто.
+5. **Лимит `localStorage` около 5 МБ на origin** (зависит от браузера). При переполнении `setItem` бросает исключение, оно гасится `try/catch` — приложение продолжает работать в памяти, но изменения перестают сохраняться. Для текущих объёмов (десятки таймеров и наборов) лимит неактуален.
+6. **Нет синхронизации и бэкапа.** Нет экспорта/импорта, нет облака, нет истории: удалили браузерные данные — потеряли пользователей, сеанс, таймеры, наборы и настройки безвозвратно.
+7. **Очистка данных браузера удаляет всё сразу:** «Очистить данные сайтов», «Удалить cookie и данные сайтов», очистка кэша профиля или переустановка браузера стирают `users`, `session` и все `*.<userId>`.
+8. **Ключи привязаны к origin.** Смена адреса/порта dev-сервера (например, `localhost:5173` → `127.0.0.1:5173`) — это другой origin, и данные там другие.
+9. **Запись не атомарна и не транзакционна**, несколько вкладок не синхронизируются: событие `storage` не слушается, поэтому две открытые вкладки перезаписывают `activeTimers.<userId>` друг друга (побеждает последняя запись).
+10. **Валидация только на клиенте:** любой может отредактировать JSON в `localStorage`; некорректные записи отбрасываются при чтении, но доверять данным нельзя.
+
+## (ж) Что понадобится для реальной авторизации и базы данных
+
+**Сервер и хранилище**
+
+- Бэкенд-API (REST или GraphQL) как единственный источник истины; `localStorage` — только кэш/офлайн-слой.
+- СУБД (например, PostgreSQL) и схема: `users`, `sessions`/refresh-токены, `custom_timers`, `active_timers`, `sets`, `set_items` (`set_id` → `timer_id` + тип), `settings` — все таблицы с `user_id` (FK, индекс) и `created_at`/`updated_at`.
+- Миграции схемы, начиная с переноса текущих ключей `*.<userId>` (однократный «импорт» существующих данных при первом входе).
+
+**Авторизация**
+
+- Хеширование паролей на сервере (Argon2id или bcrypt с солью), проверка только по хешу, политика минимальной длины/сложности.
+- Транспорт — HTTPS; сеанс — httpOnly + Secure + SameSite cookie (или короткоживущий access-токен + refresh-токен), а не `userId` в `localStorage`.
+- Регистрация/вход/выход через API с серверной валидацией, ограничение попыток входа (rate limiting), защита от перебора и таймаут сеанса.
+- Настоящее восстановление пароля: одноразовый токен с TTL и подписью, письмо через почтовый сервис, подтверждение по ссылке, инвалидация старых сеансов.
+- Защита CSRF/CORS, CSP и другие заголовки безопасности; на клиенте — никогда не хранить пароль.
+
+**Данные и синхронизация**
+
+- Серверная валидация всех структур (`ActiveTimer`, `TimerSet`, `Settings`), те же правила, что сейчас в `parse*` в `src/storage.ts`.
+- Синхронизация между устройствами: версионирование/`updated_at`, разрешение конфликтов (last-write-wins по полю или CRDT для активных таймеров), стратегия для `endTime` (абсолютный момент времени не зависит от устройства — его и надо синхронизировать).
+- Офлайн-режим: очередь мутаций, повторная отправка при появлении сети, оптимистичные обновления.
+- Пользовательские данные: удаление аккаунта и экспорт/импорт JSON, шифрование резервных копий, разграничение доступа (`user_id` = владелец, проверка на сервере, а не префиксом ключа).
+- Наблюдаемость и эксплуатация: логи, метрики, бэкапы БД и проверка восстановления.
+
+## Карта кода по данным
+
+| Файл | Роль в хранении |
+|---|---|
+| `src/types.ts` | типы `User`, `Session`-подобная структура (`userId`), `CustomTimer`, `ActiveTimer`, `TimerSet`, `Settings`, `AppState` |
+| `src/auth.ts` | ключи `users` / `session`: `loadSession`, `registerUser`, `loginUser`, `findUser`, `resetPassword`, `clearSession` |
+| `src/storage.ts` | ключи `customTimers.<userId>` / `activeTimers.<userId>` / `settings.<userId>` / `sets.<userId>`, чтение с миграцией, `parse*`-валидация, `save*` |
+| `src/presets.ts` | константы пресетов и встроенных наборов, `resolveSetTimers`, `setLongestDurationSec` |
+| `src/context/TimerContext.tsx` | `useReducer` над `AppState`, `loadState(userId)`, четыре эффекта записи, завершение таймеров |
+| `src/context/AuthContext.tsx` | `user` в памяти из `loadSession()`, `signIn`/`signUp`/`signOut` |
+| `src/App.tsx` | `TimerProvider key={user.id}` — перечитывание данных при смене пользователя |
+
+*Документ описывает фактическую реализацию v1. При изменении ключей, форматов или логики чтения/записи его нужно обновлять вместе с кодом.*
