@@ -5,6 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#000000" />
+    <!--
+      Content-Security-Policy (SECURITY-AUDIT.md, §4). Внешних запросов у приложения нет
+      (шрифты системные, картинки — эмодзи, звук синтезируется через AudioContext),
+      поэтому политика строгая: только свои ресурсы, без inline-скриптов и eval.
+      В dev-режиме Vite вставляет inline-скрипт React Refresh и HMR-соединение,
+      которые эта политика блокирует, поэтому vite.config.mjs убирает мета-тег
+      только для dev-сервера; в production-сборке тег остаётся.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
     <title>Kitchen Timer</title>
   </head>
   <body>
