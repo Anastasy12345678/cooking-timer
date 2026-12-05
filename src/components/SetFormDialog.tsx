@@ -4,11 +4,12 @@ import type { TimerSet } from '../types';
 import { useTimers } from '../context/TimerContext';
 import { presetName, PRESETS } from '../presets';
 import { formatDuration } from '../format';
+import { NAME_MAX_LENGTH } from '../limits';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
-/** Максимальная длина названия набора (PRD §3). */
-const SET_NAME_MAX_LENGTH = 24;
+/** Максимальная длина названия набора — общая с названиями таймеров (`src/limits.ts`). */
+const SET_NAME_MAX_LENGTH = NAME_MAX_LENGTH;
 /** Минимум таймеров в наборе (PRD §3). */
 const SET_MIN_TIMERS = 2;
 
@@ -60,7 +61,9 @@ export function SetFormDialog({ set, onSaved }: SetFormDialogProps) {
     // id, которых больше нет в библиотеке, в набор не сохраняем.
     const timerIds = selectedIds.filter((id) => options.some((option) => option.id === id));
 
-    const nextNameError = trimmedName ? null : t.nameRequired;
+    let nextNameError: string | null = null;
+    if (!trimmedName) nextNameError = t.nameRequired;
+    else if (trimmedName.length > SET_NAME_MAX_LENGTH) nextNameError = t.nameTooLong;
     const nextTimersError = timerIds.length >= SET_MIN_TIMERS ? null : t.setMinTimers;
 
     setNameError(nextNameError);

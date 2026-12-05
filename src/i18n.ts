@@ -22,6 +22,8 @@ export interface Strings {
   vibration: string;
   nameRequired: string;
   timeRequired: string;
+  nameTooLong: string;
+  timeTooLong: string;
   finished: string;
   login: string;
   register: string;
@@ -86,6 +88,8 @@ const ru: Strings = {
   vibration: 'Вибрация',
   nameRequired: 'Название обязательно',
   timeRequired: 'Время должно быть больше нуля',
+  nameTooLong: 'Название — не длиннее 60 символов',
+  timeTooLong: 'Время — не больше 24 часов',
   finished: 'готово',
   login: 'Вход',
   register: 'Регистрация',
@@ -150,6 +154,8 @@ const en: Strings = {
   vibration: 'Vibration',
   nameRequired: 'Name is required',
   timeRequired: 'Time must be greater than zero',
+  nameTooLong: 'Name must be at most 60 characters',
+  timeTooLong: 'Time must be at most 24 hours',
   finished: 'done',
   login: 'Sign in',
   register: 'Sign up',

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { useTimers } from '../context/TimerContext';
+import { NAME_MAX_LENGTH, TIMER_MAX_MINUTES, TIMER_MAX_SECONDS } from '../limits';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
@@ -23,11 +24,16 @@ export function CreateTimerDialog({ onSaved }: CreateTimerDialogProps) {
     event.preventDefault();
     const trimmedName = name.trim();
     const minutesValue = minutes ? Number.parseInt(minutes, 10) : 0;
-    const secondsValue = Math.min(59, seconds ? Number.parseInt(seconds, 10) : 0);
+    const secondsValue = Math.min(TIMER_MAX_SECONDS, seconds ? Number.parseInt(seconds, 10) : 0);
     const durationSec = minutesValue * 60 + secondsValue;
 
-    const nextNameError = trimmedName ? null : t.nameRequired;
-    const nextTimeError = durationSec > 0 ? null : t.timeRequired;
+    let nextNameError: string | null = null;
+    if (!trimmedName) nextNameError = t.nameRequired;
+    else if (trimmedName.length > NAME_MAX_LENGTH) nextNameError = t.nameTooLong;
+
+    let nextTimeError: string | null = null;
+    if (durationSec <= 0) nextTimeError = t.timeRequired;
+    else if (minutesValue > TIMER_MAX_MINUTES) nextTimeError = t.timeTooLong;
 
     setNameError(nextNameError);
     setTimeError(nextTimeError);
@@ -46,6 +52,7 @@ export function CreateTimerDialog({ onSaved }: CreateTimerDialogProps) {
         <Input
           id="timer-name"
           type="text"
+          maxLength={NAME_MAX_LENGTH}
           value={name}
           autoComplete="off"
           onChange={(event) => {
@@ -65,6 +72,7 @@ export function CreateTimerDialog({ onSaved }: CreateTimerDialogProps) {
             id="timer-minutes"
             inputMode="numeric"
             type="text"
+            maxLength={4}
             value={minutes}
             placeholder="0"
             onChange={(event) => {
@@ -81,11 +89,12 @@ export function CreateTimerDialog({ onSaved }: CreateTimerDialogProps) {
             id="timer-seconds"
             inputMode="numeric"
             type="text"
+            maxLength={2}
             value={seconds}
             placeholder="0"
             onChange={(event) => {
-              const digits = onlyDigits(event);
-              setSeconds(digits === '' ? '' : String(Math.min(59, Number.parseInt(digits, 10))));
+              const digits = onlyDigits(event).slice(0, 2);
+              setSeconds(digits === '' ? '' : String(Math.min(TIMER_MAX_SECONDS, Number.parseInt(digits, 10))));
               setTimeError(null);
             }}
           />

@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import type { ActiveTimer, AppState, Lang, PermissionState, Settings, Theme } from '../types';
 import { loadState, saveActiveTimers, saveCustomTimers, saveSettings, saveTimerSets } from '../storage';
 import { STRINGS, type Strings } from '../i18n';
+import { NAME_MAX_LENGTH, TIMER_MAX_DURATION_SEC } from '../limits';
 import {
   browserNotificationPermission,
   playCompletionSound,
@@ -32,14 +33,26 @@ type Action =
   | { type: 'DELETE_SET'; id: string }
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> };
 
+/** Названия и длительности приходят из форм; здесь — последняя проверка перед состоянием. */
+function sanitizeName(name: string): string {
+  return name.trim().slice(0, NAME_MAX_LENGTH);
+}
+
+function sanitizeDuration(durationSec: number): number {
+  if (!Number.isFinite(durationSec)) return 0;
+  return Math.min(TIMER_MAX_DURATION_SEC, Math.max(0, Math.round(durationSec)));
+}
+
 function timerReducer(state: AppState, action: Action): AppState {
   switch (action.type) {
     case 'ADD_ACTIVE': {
+      const durationSec = sanitizeDuration(action.durationSec);
+      if (durationSec <= 0) return state;
       const timer: ActiveTimer = {
         id: crypto.randomUUID(),
-        name: action.name,
-        durationSec: action.durationSec,
-        endTime: action.now + action.durationSec * 1000,
+        name: sanitizeName(action.name),
+        durationSec,
+        endTime: action.now + durationSec * 1000,
         status: 'running',
         isCustom: action.isCustom ?? false,
       };
@@ -48,14 +61,17 @@ function timerReducer(state: AppState, action: Action): AppState {
     case 'ADD_ACTIVE_MANY': {
       // Набор запускается как обычные параллельные таймеры: у каждого свой id,
       // уже запущенные экземпляры не заменяются, а дублируются (PRD §8).
-      const timers: ActiveTimer[] = action.timers.map((input) => ({
-        id: crypto.randomUUID(),
-        name: input.name,
-        durationSec: input.durationSec,
-        endTime: action.now + input.durationSec * 1000,
-        status: 'running',
-        isCustom: input.isCustom ?? false,
-      }));
+      const timers: ActiveTimer[] = action.timers
+        .map((input) => ({ ...input, durationSec: sanitizeDuration(input.durationSec) }))
+        .filter((input) => input.durationSec > 0)
+        .map((input) => ({
+          id: crypto.randomUUID(),
+          name: sanitizeName(input.name),
+          durationSec: input.durationSec,
+          endTime: action.now + input.durationSec * 1000,
+          status: 'running' as const,
+          isCustom: input.isCustom ?? false,
+        }));
       return { ...state, activeTimers: [...state.activeTimers, ...timers] };
     }
     case 'REMOVE_ACTIVE':
@@ -97,27 +113,33 @@ function timerReducer(state: AppState, action: Action): AppState {
             : timer
         ),
       };
-    case 'ADD_CUSTOM':
+    case 'ADD_CUSTOM': {
+      const durationSec = sanitizeDuration(action.durationSec);
+      const name = sanitizeName(action.name);
+      if (!name || durationSec <= 0) return state;
       return {
         ...state,
-        customTimers: [
-          ...state.customTimers,
-          { id: crypto.randomUUID(), name: action.name, durationSec: action.durationSec },
-        ],
+        customTimers: [...state.customTimers, { id: crypto.randomUUID(), name, durationSec }],
       };
+    }
     case 'DELETE_CUSTOM':
       return { ...state, customTimers: state.customTimers.filter((timer) => timer.id !== action.id) };
     case 'ADD_SET':
       return {
         ...state,
         // Новый набор встаёт в конец списка — рядом со старыми (PRD §4 п.13).
-        timerSets: [...state.timerSets, { id: action.id, name: action.name, timerIds: action.timerIds }],
+        timerSets: [
+          ...state.timerSets,
+          { id: action.id, name: sanitizeName(action.name), timerIds: action.timerIds },
+        ],
       };
     case 'UPDATE_SET':
       return {
         ...state,
         timerSets: state.timerSets.map((set) =>
-          set.id === action.id ? { ...set, name: action.name, timerIds: action.timerIds } : set
+          set.id === action.id
+            ? { ...set, name: sanitizeName(action.name), timerIds: action.timerIds }
+            : set
         ),
       };
     case 'DELETE_SET':
