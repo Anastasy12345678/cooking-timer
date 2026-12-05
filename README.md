@@ -1,8 +1,36 @@
 # Kitchen Timer (Кухонный таймер)
 
+[![CI](https://github.com/Anastasy12345678/cooking-timer/actions/workflows/ci.yml/badge.svg)](https://github.com/Anastasy12345678/cooking-timer/actions/workflows/ci.yml)
+
 Одностраничное веб-приложение для готовки: несколько кухонных таймеров работают параллельно, все отсчёты видны на одном экране, сохраняются при перезагрузке вкладки и оповещают о завершении (звук, вибрация, уведомление). Есть библиотека предустановленных блюд и наборов таймеров, простая регистрация/вход и переключение языка и темы.
 
-Опубликованная версия: будет добавлена.
+Опубликованная версия: **https://anastasy12345678.github.io/cooking-timer/** (GitHub Pages, HTTPS).
+
+## Опубликованная версия
+
+- Адрес: <https://anastasy12345678.github.io/cooking-timer/>
+- **Как зарегистрироваться:** откройте адрес и нажмите «Регистрация» — подойдёт любое имя пользователя (до 32 символов) и любой пароль от 8 символов. Готовых учётных записей нет и в репозитории их быть не должно.
+- **Где хранятся данные:** только в вашем браузере (`localStorage` этого сайта) — имя, соль и хеш пароля, таймеры, наборы и настройки. Между устройствами данные не переносятся, на сервере ничего нет. Чтобы начать с чистого листа, удалите данные сайта в настройках браузера.
+- Обновляется автоматически: каждый push в `main` проходит проверки и публикуется на GitHub Pages workflow-ом `CI`.
+
+## CI/CD (GitHub Actions)
+
+Пайплайн — `.github/workflows/ci.yml`: **тесты → сборка → публикация → smoke-проверка опубликованной версии**.
+
+| Job | Что делает | Когда |
+|---|---|---|
+| `test` | `npm ci`, `npx tsc --noEmit`, `npm test`, `npm audit --omit=dev --audit-level=high` (не блокирует, см. ниже), сборка `npm run build` с `BASE_PATH=/cooking-timer/`, загрузка артефакта `dist` | push в `main`, pull request, ручной запуск |
+| `deploy` | публикует артефакт на GitHub Pages (`actions/deploy-pages`), окружение `github-pages` | push в `main`, ручной запуск из `main` |
+| `smoke` | после публикации запускает `node scripts/smoke.mjs` с `SMOKE_URL=https://anastasy12345678.github.io/cooking-timer/` | сразу после успешного `deploy` |
+
+Подробности:
+
+- Триггеры: `push` в `main`, `pull_request`, `workflow_dispatch`.
+- Права: по умолчанию только `contents: read`; на запись — лишь у job `deploy` (`pages: write`, `id-token: write`).
+- `concurrency: group: pages, cancel-in-progress: false` — публикации идут по одной и не отменяют друг друга.
+- Сайт публикуется в подкаталоге `/cooking-timer/`, поэтому сборка в CI идёт с `BASE_PATH=/cooking-timer/` (см. «Как собрать»). Мета-тег CSP из `index.html` в production-сборке сохраняется, это же проверяет smoke.
+- Шаг `npm audit --omit=dev --audit-level=high` намеренно не блокирует публикацию (`continue-on-error: true`): уязвимости на production-зависимостях не скрываются — они видны в логах job `test`, — но их исправление (обновление зависимостей) отдельная задача и не должно останавливать выкладку.
+- Ветки `gh-pages` нет: артефакт публикуется напрямую через Pages API.
 
 ## Что нужно
 
@@ -25,6 +53,14 @@ npm.cmd run build
 ```
 
 Готовые файлы появятся в каталоге `dist`.
+
+Для GitHub Pages сайт собирается в подкаталоге:
+
+```powershell
+$env:BASE_PATH="/cooking-timer/"; npm.cmd run build
+```
+
+Без переменной `BASE_PATH` base остаётся `/`, поэтому локальные `npm run dev` и `npm run preview` работают как раньше (`http://localhost:4173/` для preview).
 
 ## Как запустить тесты
 
@@ -54,10 +90,19 @@ npm.cmd run preview      # в отдельном окне: http://localhost:4173
 npm.cmd run smoke        # в этом окне
 ```
 
-`npm.cmd run smoke` запускает `scripts/smoke.mjs` (Node, без зависимостей): запрашивает адрес из переменной окружения `SMOKE_URL` (по умолчанию `http://localhost:4173/`), проверяет статус 200, наличие `<div id="root">` и тега `<script>` со ссылкой на JS-бандл. При проблеме печатает понятное сообщение и выходит с кодом 1 — это удобно для CI.
+`npm.cmd run smoke` запускает `scripts/smoke.mjs` (Node, без зависимостей): запрашивает адрес из переменной окружения `SMOKE_URL` (по умолчанию `http://localhost:4173/`) и проверяет:
+
+1. страница отвечает статусом 200;
+2. в HTML есть `<div id="root">`;
+3. в HTML есть мета-тег `Content-Security-Policy`;
+4. адрес JS-бандла из HTML тоже отвечает 200 (и бандл не пустой).
+
+Для опубликованной версии проверка повторяется: по умолчанию 10 попыток с паузой 6 с — GitHub Pages может отдавать старую версию или 404 до минуты после публикации. Для `localhost` / `127.0.0.1` — одна попытка без паузы, как раньше. Настройки: `SMOKE_ATTEMPTS` и `SMOKE_DELAY_MS` (миллисекунды).
+
+При проблеме скрипт печатает, что именно не сошлось, и выходит с кодом 1 — это же выполняет job `smoke` в CI после публикации.
 
 ```powershell
-$env:SMOKE_URL = "https://адрес-опубликованной-версии/"
+$env:SMOKE_URL = "https://anastasy12345678.github.io/cooking-timer/"
 npm.cmd run smoke
 ```
 
