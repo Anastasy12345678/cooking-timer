@@ -8,18 +8,36 @@
 
 ## (а) Зависимости: `npm audit`
 
+**Классификация зависимостей.** `package.json` разделён по назначению: в `dependencies` остались только пакеты, которые реально попадают в бандл и работают в браузере пользователя (`react`, `react-dom`, `@radix-ui/react-slot`, `@radix-ui/react-switch`, `class-variance-authority`, `clsx`, `tailwind-merge`; `lucide-react` лежит там же, но в `src/` не импортируется и в бандл не попадает). Всё, что нужно только для сборки, типов и тестов, перенесено в `devDependencies`: `vite`, `@vitejs/plugin-react`, `@tailwindcss/vite`, `tailwindcss` (Tailwind обрабатывает `src/utils.css` на этапе сборки, готовый CSS статичен), `typescript`, `@types/*`, `vitest`, `jsdom`, `@testing-library/*`. `vite` и `esbuild` раньше попадали в production-дерево только потому, что `@tailwindcss/vite` и `tailwindcss` числились в `dependencies`; после переноса в `npm audit --omit=dev` их нет.
+
+**Production-зависимости (то, что уходит пользователю):**
+
+```text
+npm audit --omit=dev --audit-level=high  →  found 0 vulnerabilities  (exit code 0)
+npm audit --omit=dev                     →  0 info, 0 low, 0 moderate, 0 high, 0 critical
+```
+
+**Инструменты разработки (полный `npm audit`):** 5 advisories — 2 moderate, 1 high, 2 critical. Все они в dev-инструментах, в `dist/` не попадают:
+
 | Пакет | Серьёзность | Уязвимость | Статус |
 |---|---|---|---|
-| `vite` 5.4.21 | **high** | `launch-editor`: обход проверки `fs.existsSync()` на Windows (CWE-77, GHSA-587h-7wmj-h5pm) | Принятое ограничение (см. ниже) |
-| `vite` 5.4.21 | moderate | Path traversal в обработке `.map` у оптимизированных зависимостей (GHSA-4w7w-66w2-5vf9); `server.fs.deny` bypass на альтернативных путях Windows (GHSA-fx2h-pf6j-xcff); `server.fs.allow` bypass вне Windows (GHSA-rq7h-c2jc-7f22); NTLMv2 hash disclosure через UNC (GHSA-v6wh-96g9-6wx3); отсутствие `%`-escaping в `escapeCmdArgs()` (GHSA-698v-4r3x-3vcv); интерпретация CLI-флагов launch-editor (GHSA-r825-w8mm-5pxw) | Принятое ограничение |
-| `vite` 5.4.21 | low | Cross-origin исполнение скрипта через кастомный middleware (GHSA-9jrq-w75r-8gcw) | Принятое ограничение |
-| `esbuild` ≤ 0.24.2 | moderate | Любой сайт может слать запросы dev-серверу и читать ответ (GHSA-67mh-4wv8-2f99) | Принятое ограничение |
+| `vite` 5.4.21 | **high** | `launch-editor`: обход проверки `fs.existsSync()` на Windows (CWE-77, GHSA-587h-7wmj-h5pm) | Принятое ограничение (dev-инструмент) |
+| `vite` 5.4.21 | moderate/low | Path traversal в обработке `.map` (GHSA-4w7w-66w2-5vf9); `server.fs.deny` / `server.fs.allow` bypass (GHSA-fx2h-pf6j-xcff, GHSA-rq7h-c2jc-7f22); NTLMv2 hash disclosure через UNC (GHSA-v6wh-96g9-6wx3); `%`-escaping в `escapeCmdArgs()` (GHSA-698v-4r3x-3vcv); CLI-флаги launch-editor (GHSA-r825-w8mm-5pxw); cross-origin скрипт через кастомный middleware (GHSA-9jrq-w75r-8gcw) | Принятое ограничение |
+| `esbuild` ≤ 0.24.2 | moderate | Любой сайт может слать запросы **dev-серверу** и читать ответ (GHSA-67mh-4wv8-2f99) | Принятое ограничение, только `npm run dev` |
+| `tinypool` ≤ 2.1.1 (через `vitest`) | critical ×2 | Prototype pollution → RCE в опциях worker'а (GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr) | Принятое ограничение, только запуск Vitest |
 
-Итог `npm audit` на момент отчёта: **2 уязвимости — 1 high, 1 moderate, 0 critical** (advisories агрегированы по пакетам `vite` и `esbuild`; транзитивные `@tailwindcss/vite` и `@vitejs/plugin-react` тянут тот же `vite`).
+**Почему это не влияет на опубликованное приложение.** `dist/` содержит только собранные `index.html`, `index.js` и `index.css` — без Vite, esbuild и тестовых инструментов; они не загружаются в браузер и не исполняются на странице. Уязвимость `esbuild` вообще про dev-сервер (атака возможна, пока открыт `npm run dev`, и требует, чтобы пользователь зашёл на посторонний сайт), `tinypool` — только про запуск тестов.
 
-**Что сделано:** выполнен `npm.cmd audit fix` (без `--force`). Он не изменил ни `package.json`, ни `package-lock.json`: безопасного (semver-совместимого) обновления нет — `npm audit fix --force` предлагает `vite@8.4.1`, то есть мажорный апгрейд, который ломает `@vitejs/plugin-react` 4 и `@tailwindcss/vite` 4. Поэтому зависимости оставлены как есть, а риск ограничен тем, что все уязвимости находятся **в dev-инструментах** (dev-сервер, HMR, launch-editor) и не попадают в production-сборку: `dist/` содержит только собранные `index.js`/`index.css`, без Vite и esbuild.
+**Что сделано:**
 
-**Что делать дальше (не в этом коммите):** отдельной задачей обновить `vite` до 8 вместе с `@vitejs/plugin-react` и `@tailwindcss/vite`, прогнать сценарии из `SCENARIO-PLAN.md`; до тех пор не открывать dev-сервер в недоверенной сети (`--host` не использовать) и не запускать его от администратора.
+- уязвимости не скрываются: шаг `npm audit --omit=dev --audit-level=high` в CI стал **блокирующим** (без `continue-on-error`) — если уязвимость появится в production-зависимостях, публикация остановится;
+- добавлен отдельный **информационный** шаг полного аудита: `npm audit --audit-level=high || echo "::warning::…"` — он не роняет job и даёт только жёлтое предупреждение в аннотациях, чтобы dev-уязвимости оставались на виду;
+- `npm audit fix` (без `--force`) по-прежнему не даёт безопасного обновления: `--force` предлагает `vite@8.4.1` и `vitest@5`, то есть мажорные апгрейды, ломающие `@vitejs/plugin-react` 4 и `@tailwindcss/vite` 4.
+
+**Как защититься сейчас:** не открывать dev-сервер в сети (не использовать `--host`, не пробрасывать порт 5173 наружу, не запускать его на машине с недоверенными сайтами в соседних вкладках) и не заходить на посторонние сайты, пока идёт `npm run dev`; тесты `npm test` запускать на своём коде и не принимать fixture-файлы из недоверенных источников.
+
+**Что делать дальше (не в этом коммите):** отдельной задачей обновить `vite` до 8 и `vitest` до 5 вместе с `@vitejs/plugin-react` и `@tailwindcss/vite`, прогнать сценарии из `SCENARIO-PLAN.md` и тесты.
+
 
 ## (б) XSS и опасные API
 

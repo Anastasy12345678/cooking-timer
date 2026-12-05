@@ -19,7 +19,7 @@
 
 | Job | Что делает | Когда |
 |---|---|---|
-| `test` | `npm ci`, `npx tsc --noEmit`, `npm test`, `npm audit --omit=dev --audit-level=high` (не блокирует, см. ниже), сборка `npm run build` с `BASE_PATH=/cooking-timer/`, загрузка артефакта `dist` | push в `main`, pull request, ручной запуск |
+| `test` | `npm ci`, `npx tsc --noEmit`, `npm test`, `npm audit --omit=dev --audit-level=high` (блокирующий — только production-зависимости), информационный полный `npm audit --audit-level=high`, сборка `npm run build` с `BASE_PATH=/cooking-timer/`, загрузка артефакта `dist` | push в `main`, pull request, ручной запуск |
 | `deploy` | публикует артефакт на GitHub Pages (`actions/deploy-pages`), окружение `github-pages` | push в `main`, ручной запуск из `main` |
 | `smoke` | после публикации запускает `node scripts/smoke.mjs` с `SMOKE_URL=https://anastasy12345678.github.io/cooking-timer/` | сразу после успешного `deploy` |
 
@@ -29,7 +29,7 @@
 - Права: по умолчанию только `contents: read`; на запись — лишь у job `deploy` (`pages: write`, `id-token: write`).
 - `concurrency: group: pages, cancel-in-progress: false` — публикации идут по одной и не отменяют друг друга.
 - Сайт публикуется в подкаталоге `/cooking-timer/`, поэтому сборка в CI идёт с `BASE_PATH=/cooking-timer/` (см. «Как собрать»). Мета-тег CSP из `index.html` в production-сборке сохраняется, это же проверяет smoke.
-- Шаг `npm audit --omit=dev --audit-level=high` намеренно не блокирует публикацию (`continue-on-error: true`): уязвимости на production-зависимостях не скрываются — они видны в логах job `test`, — но их исправление (обновление зависимостей) отдельная задача и не должно останавливать выкладку.
+- Аудит зависимостей в CI разделён по смыслу: `npm audit --omit=dev --audit-level=high` **блокирующий** — уязвимость в том, что уходит пользователю (react, radix, cva, clsx, tailwind-merge), останавливает публикацию. Полный `npm audit --audit-level=high` идёт отдельным информационным шагом: он не роняет job, а даёт жёлтое предупреждение, потому что все оставшиеся advisories — в инструментах разработки (`vite`/`esbuild` dev-сервера, `vitest`/`tinypool`), которых нет в `dist`. Подробности — [SECURITY-AUDIT.md](./SECURITY-AUDIT.md), раздел (а).
 - Ветки `gh-pages` нет: артефакт публикуется напрямую через Pages API.
 
 ## Что нужно
