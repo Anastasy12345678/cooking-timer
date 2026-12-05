@@ -10,7 +10,9 @@
  *   1) страница отвечает статусом 200;
  *   2) в HTML есть <div id="root">;
  *   3) в HTML есть мета-тег Content-Security-Policy;
- *   4) в HTML есть <script> со ссылкой на JS-бандл, и сам бандл отвечает 200.
+ *   4) в HTML есть <script> со ссылкой на JS-бандл, и сам бандл отвечает 200;
+ *   5) в HTML есть <link rel="manifest">, манифест отвечает 200 и разбирается как
+ *      JSON, а все его иконки существуют (отвечают 200 и отдаются как image/png).
  *
  * Для опубликованной версии на GitHub Pages проверка повторяется несколько раз
  * с паузой: после публикации сайт может отдавать старую версию или 404 до минуты.
@@ -56,9 +58,126 @@ function findBundleSrc(html) {
     .find((src) => typeof src === 'string' && /\.m?js(\?|#|$)/i.test(src));
 }
 
+/** @param {string} html */
+function findManifestHref(html) {
+  for (const [, attributes] of html.matchAll(/<link\b([^>]*)>/gi)) {
+    if (!/\brel=["']manifest["']/i.test(attributes)) continue;
+    const href = /\bhref=["']([^"']+)["']/i.exec(attributes)?.[1];
+    if (href) return href;
+  }
+  return undefined;
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/**
+ * Проверка манифеста (PWA): ссылка в HTML, статус 200, поля и иконки.
+ * @param {string} html
+ * @returns {Promise<{ problems: string[]; manifestUrl?: string }>}
+ */
+async function checkManifest(html) {
+  const problems = [];
+
+  const href = findManifestHref(html);
+  if (!href) {
+    problems.push('в HTML нет <link rel="manifest"> — приложение не устанавливается (PWA)');
+    return { problems };
+  }
+
+  let manifestUrl;
+  try {
+    manifestUrl = new URL(href, url).toString();
+  } catch {
+    problems.push(`не удалось разобрать адрес манифеста «${href}»`);
+    return { problems };
+  }
+
+  let response;
+  try {
+    response = await fetch(manifestUrl, { redirect: 'follow' });
+  } catch (error) {
+    problems.push(`не удалось запросить манифест ${manifestUrl} — ${errorMessage(error)}`);
+    return { problems, manifestUrl };
+  }
+
+  if (response.status !== 200) {
+    problems.push(`манифест ${manifestUrl} ответил статусом ${response.status}, ожидался 200`);
+    return { problems, manifestUrl };
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(await response.text());
+  } catch (error) {
+    problems.push(`манифест ${manifestUrl} не разбирается как JSON — ${errorMessage(error)}`);
+    return { problems, manifestUrl };
+  }
+
+  if (!manifest || typeof manifest !== 'object') {
+    problems.push(`манифест ${manifestUrl} — не объект JSON`);
+    return { problems, manifestUrl };
+  }
+
+  if (typeof manifest.name !== 'string' || manifest.name.trim() === '') {
+    problems.push('в манифесте нет названия (name)');
+  }
+  if (manifest.display !== 'standalone') {
+    problems.push(`в манифесте display = ${JSON.stringify(manifest.display)}, ожидался "standalone"`);
+  }
+  for (const field of ['start_url', 'scope']) {
+    if (typeof manifest[field] !== 'string' || manifest[field] === '') {
+      problems.push(`в манифесте нет поля ${field}`);
+    }
+  }
+
+  const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
+  if (icons.length === 0) problems.push('в манифесте нет иконок (icons)');
+
+  const sizes = new Set(icons.map((icon) => icon?.sizes));
+  for (const size of ['192x192', '512x512']) {
+    if (!sizes.has(size)) problems.push(`в манифесте нет иконки ${size}`);
+  }
+
+  for (const icon of icons) {
+    const src = icon?.src;
+    if (typeof src !== 'string' || src === '') {
+      problems.push('в манифесте есть иконка без src');
+      continue;
+    }
+
+    let iconUrl;
+    try {
+      iconUrl = new URL(src, manifestUrl).toString();
+    } catch {
+      problems.push(`не удалось разобрать адрес иконки «${src}» из манифеста`);
+      continue;
+    }
+
+    try {
+      const iconResponse = await fetch(iconUrl, { redirect: 'follow' });
+      if (iconResponse.status !== 200) {
+        problems.push(`иконка ${iconUrl} ответила статусом ${iconResponse.status}, ожидался 200`);
+        continue;
+      }
+      const contentType = (iconResponse.headers.get('content-type') ?? '').toLowerCase();
+      if (!contentType.includes('image/png')) {
+        problems.push(`иконка ${iconUrl} отдана как «${contentType || 'без Content-Type'}», ожидался image/png`);
+      }
+      const header = new Uint8Array(await iconResponse.arrayBuffer()).slice(0, 8);
+      if (header.length !== 8 || !PNG_SIGNATURE.every((byte, index) => header[index] === byte)) {
+        problems.push(`иконка ${iconUrl} — не PNG`);
+      }
+    } catch (error) {
+      problems.push(`не удалось запросить иконку ${iconUrl} — ${errorMessage(error)}`);
+    }
+  }
+
+  return { problems, manifestUrl };
+}
+
 /**
  * Одна полная проверка. Возвращает список проблем (пустой — всё в порядке).
- * @returns {Promise<{ problems: string[]; bundleUrl?: string }>}
+ * @returns {Promise<{ problems: string[]; bundleUrl?: string; manifestUrl?: string }>}
  */
 async function checkOnce() {
   let response;
@@ -118,13 +237,17 @@ async function checkOnce() {
     problems.push(`не удалось запросить бандл ${bundleUrl} — ${errorMessage(error)}`);
   }
 
-  return { problems, bundleUrl };
+  // Манифест: ссылка в HTML, ответ 200, поля и иконки.
+  const manifest = await checkManifest(html);
+  problems.push(...manifest.problems);
+
+  return { problems, bundleUrl, manifestUrl: manifest.manifestUrl };
 }
 
 let lastProblems = [];
 
 for (let attempt = 1; attempt <= attempts; attempt += 1) {
-  const { problems, bundleUrl } = await checkOnce();
+  const { problems, bundleUrl, manifestUrl } = await checkOnce();
 
   if (problems.length === 0) {
     console.log(`SMOKE OK: ${url}`);
@@ -132,6 +255,7 @@ for (let attempt = 1; attempt <= attempts; attempt += 1) {
     console.log('  корень: <div id="root">');
     console.log(`  бандл: ${bundleUrl} (200)`);
     console.log('  CSP: мета-тег Content-Security-Policy на месте');
+    console.log(`  манифест: ${manifestUrl} (200, иконки 192/512 на месте)`);
     if (attempt > 1) console.log(`  попытка: ${attempt} из ${attempts}`);
     process.exit(0);
   }
