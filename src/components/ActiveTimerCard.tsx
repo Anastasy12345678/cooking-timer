@@ -85,6 +85,7 @@ export function ActiveTimerCard({
   return (
     <div
       className={`timer-card${isDone ? ' timer-card--done' : ''}`}
+      data-testid="active-timer"
       role="button"
       tabIndex={0}
       onClick={() => onOpen(timer.id)}
