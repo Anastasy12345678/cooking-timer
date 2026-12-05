@@ -1,5 +1,6 @@
 import type { ActiveTimer, AppState, CustomTimer, Settings, TimerSet } from './types';
 import { DEFAULT_TIMER_SETS } from './presets';
+import { MAX_STORED_ITEMS, NAME_MAX_LENGTH, TIMER_MAX_DURATION_SEC } from './limits';
 
 // Ключи по PRD (§6): данные таймеров и настроек хранятся отдельно для каждого пользователя.
 const keyFor = (userId: string) =>
@@ -71,30 +72,61 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+/** Конечное число в допустимом диапазоне — отсекает NaN, Infinity и мусор из хранилища. */
+function isFiniteNumberInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+}
+
+/** Имя из хранилища: обрезаем пробелы и длину, пустое имя не принимаем. */
+function parseName(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const name = value.trim().slice(0, NAME_MAX_LENGTH);
+  return name ? name : null;
+}
+
+/** Массивы из хранилища ограничиваем по количеству записей (защита от мусора). */
+function takeItems(value: unknown[]): unknown[] {
+  return value.slice(0, MAX_STORED_ITEMS);
+}
+
 function parseCustomTimers(value: unknown): CustomTimer[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(
-    (item): item is CustomTimer =>
-      isRecord(item) &&
-      typeof item.id === 'string' &&
-      typeof item.name === 'string' &&
-      typeof item.durationSec === 'number' &&
-      item.durationSec > 0
-  );
+  return takeItems(value)
+    .map((item) => {
+      if (!isRecord(item) || typeof item.id !== 'string') return null;
+      const name = parseName(item.name);
+      if (!name || !isFiniteNumberInRange(item.durationSec, 1, TIMER_MAX_DURATION_SEC)) return null;
+      return { id: item.id, name, durationSec: Math.round(item.durationSec) };
+    })
+    .filter((timer): timer is CustomTimer => timer !== null);
 }
 
 function parseActiveTimers(value: unknown, now: number): ActiveTimer[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .filter(
-      (item): item is ActiveTimer =>
-        isRecord(item) &&
-        typeof item.id === 'string' &&
-        typeof item.name === 'string' &&
-        typeof item.durationSec === 'number' &&
-        typeof item.endTime === 'number' &&
-        (item.status === 'running' || item.status === 'paused' || item.status === 'done')
-    )
+  return takeItems(value)
+    .map((item): ActiveTimer | null => {
+      if (!isRecord(item) || typeof item.id !== 'string') return null;
+      const name = parseName(item.name);
+      if (!name) return null;
+      if (!isFiniteNumberInRange(item.durationSec, 1, TIMER_MAX_DURATION_SEC)) return null;
+      if (!isFiniteNumberInRange(item.endTime, 0, Number.MAX_SAFE_INTEGER)) return null;
+      if (item.status !== 'running' && item.status !== 'paused' && item.status !== 'done') return null;
+
+      const timer: ActiveTimer = {
+        id: item.id,
+        name,
+        durationSec: Math.round(item.durationSec),
+        endTime: item.endTime,
+        status: item.status,
+      };
+      if (typeof item.isCustom === 'boolean') timer.isCustom = item.isCustom;
+      if (isFiniteNumberInRange(item.pausedAt, 0, Number.MAX_SAFE_INTEGER)) timer.pausedAt = item.pausedAt;
+      if (isFiniteNumberInRange(item.remainingMs, 0, Number.MAX_SAFE_INTEGER)) {
+        timer.remainingMs = item.remainingMs;
+      }
+      return timer;
+    })
+    .filter((timer): timer is ActiveTimer => timer !== null)
     .map((timer) => {
       // Пока вкладка была закрыта, таймер мог дойти до нуля:
       // помечаем «Готово» без звука, вибрации и уведомления.
@@ -123,16 +155,15 @@ function parseSettings(value: unknown): Settings {
 
 function parseTimerSets(value: unknown): TimerSet[] {
   if (!Array.isArray(value)) return [];
-  return value
-    .filter(
-      (item): item is TimerSet =>
-        isRecord(item) &&
-        typeof item.id === 'string' &&
-        typeof item.name === 'string' &&
-        Array.isArray(item.timerIds) &&
-        item.timerIds.every((id) => typeof id === 'string')
-    )
-    .map((set) => ({ id: set.id, name: set.name, timerIds: [...set.timerIds] }));
+  return takeItems(value)
+    .map((item): TimerSet | null => {
+      if (!isRecord(item) || typeof item.id !== 'string') return null;
+      const name = parseName(item.name);
+      if (!name || !Array.isArray(item.timerIds)) return null;
+      const timerIds = takeItems(item.timerIds).filter((id): id is string => typeof id === 'string');
+      return { id: item.id, name, timerIds };
+    })
+    .filter((set): set is TimerSet => set !== null);
 }
 
 /**
