@@ -43,11 +43,16 @@ jobs:
       - name: Прогнать тесты
         run: npm test
 
-      # Уязвимости на production-зависимостях не скрываем: шаг и его вывод видны
-      # в логах, но публикацию не блокируют — исправление зависимостей отдельная задача.
+      # Production-зависимости (react, react-dom, radix, cva, clsx, tailwind-merge)
+      # попадают в бандл пользователя, поэтому уязвимость здесь — блокирующая.
+      # Инструменты сборки и тестов лежат в devDependencies и в dist не попадают.
       - name: Аудит production-зависимостей
-        continue-on-error: true
         run: npm audit --omit=dev --audit-level=high
+
+      # Полный аудит: уязвимости в инструментах разработки (dev-сервер vite/esbuild,
+      # vitest/tinypool) не роняют job — только жёлтое предупреждение в аннотациях.
+      - name: Аудит всех зависимостей (информационно)
+        run: npm audit --audit-level=high || echo "::warning::Уязвимости в инструментах разработки (dev-сервер vite/esbuild), см. SECURITY-AUDIT.md"
 
       # Сайт на GitHub Pages живёт в подкаталоге /cooking-timer/ — base берётся
       # из BASE_PATH (см. vite.config.mjs); локально base остаётся «/».
