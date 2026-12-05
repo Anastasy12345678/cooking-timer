@@ -67,7 +67,21 @@ export interface Strings {
   data: string;
   dataHint: string;
   exportData: string;
+  importData: string;
   exportDone: string;
+  importFoundPrefix: string;
+  importMerge: string;
+  importReplace: string;
+  cancel: string;
+  importDonePrefix: string;
+  importNotJson: string;
+  importWrongApp: string;
+  importWrongVersion: string;
+  importBadStructure: string;
+  importInvalidData: string;
+  importTooBig: string;
+  importEmpty: string;
+  importReadFailed: string;
 }
 
 const ru: Strings = {
@@ -138,7 +152,21 @@ const ru: Strings = {
   dataHint:
     'Всё хранится только в этом браузере. Экспорт в файл поможет перенести свои таймеры и наборы на другое устройство.',
   exportData: 'Экспорт в файл',
+  importData: 'Импорт из файла',
   exportDone: 'Данные сохранены в файл',
+  importFoundPrefix: 'В файле найдено:',
+  importMerge: 'Объединить',
+  importReplace: 'Заменить мои данные',
+  cancel: 'Отмена',
+  importDonePrefix: 'Импорт выполнен: добавлено',
+  importNotJson: 'Не получилось прочитать файл: это не JSON',
+  importWrongApp: 'Это не файл «Кухонного таймера» — импорт отменён',
+  importWrongVersion: 'Файл создан другой версией приложения — импорт отменён',
+  importBadStructure: 'В файле нет ожидаемых данных — импорт отменён',
+  importInvalidData: 'В файле есть повреждённые записи — импорт отменён, ваши данные не изменились',
+  importTooBig: 'Файл больше 1 МБ — выберите файл поменьше',
+  importEmpty: 'В файле нет ни таймеров, ни наборов — импортировать нечего',
+  importReadFailed: 'Не удалось прочитать файл — попробуйте выбрать его ещё раз',
 };
 
 const en: Strings = {
@@ -209,7 +237,21 @@ const en: Strings = {
   dataHint:
     'Everything is stored in this browser only. Exporting to a file helps move your timers and sets to another device.',
   exportData: 'Export to file',
+  importData: 'Import from file',
   exportDone: 'Data saved to file',
+  importFoundPrefix: 'Found in the file:',
+  importMerge: 'Merge',
+  importReplace: 'Replace my data',
+  cancel: 'Cancel',
+  importDonePrefix: 'Import complete: added',
+  importNotJson: 'Could not read the file: it is not JSON',
+  importWrongApp: 'This is not a Kitchen Timer file — import cancelled',
+  importWrongVersion: 'The file was created by another app version — import cancelled',
+  importBadStructure: 'The file has no expected data — import cancelled',
+  importInvalidData: 'The file contains damaged entries — import cancelled, your data is unchanged',
+  importTooBig: 'The file is larger than 1 MB — choose a smaller file',
+  importEmpty: 'The file has no timers or sets — nothing to import',
+  importReadFailed: 'Could not read the file — please pick it again',
 };
 
 export const STRINGS: Record<Lang, Strings> = { ru, en };

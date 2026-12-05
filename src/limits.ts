@@ -24,3 +24,6 @@ export const PASSWORD_MIN_LENGTH = 8;
 
 /** Сколько записей максимум принимаем из localStorage (защита от мусора в хранилище). */
 export const MAX_STORED_ITEMS = 500;
+
+/** Максимальный размер файла импорта: 1 МБ (защита от огромных файлов). */
+export const IMPORT_FILE_MAX_BYTES = 1024 * 1024;

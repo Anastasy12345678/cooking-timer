@@ -89,7 +89,8 @@ function takeItems(value: unknown[]): unknown[] {
   return value.slice(0, MAX_STORED_ITEMS);
 }
 
-function parseCustomTimers(value: unknown): CustomTimer[] {
+/** Свои таймеры из недоверенного значения (`localStorage` или файл импорта). */
+export function parseCustomTimers(value: unknown): CustomTimer[] {
   if (!Array.isArray(value)) return [];
   return takeItems(value)
     .map((item) => {
@@ -140,7 +141,8 @@ function parseActiveTimers(value: unknown, now: number): ActiveTimer[] {
     });
 }
 
-function parseSettings(value: unknown): Settings {
+/** Настройки из недоверенного значения: каждое поле проверяется, плохое — значение по умолчанию. */
+export function parseSettings(value: unknown): Settings {
   if (!isRecord(value)) return { ...DEFAULT_SETTINGS };
   return {
     lang: value.lang === 'en' ? 'en' : 'ru',
@@ -153,7 +155,8 @@ function parseSettings(value: unknown): Settings {
   };
 }
 
-function parseTimerSets(value: unknown): TimerSet[] {
+/** Наборы из недоверенного значения (`localStorage` или файл импорта). */
+export function parseTimerSets(value: unknown): TimerSet[] {
   if (!Array.isArray(value)) return [];
   return takeItems(value)
     .map((item): TimerSet | null => {

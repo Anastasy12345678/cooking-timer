@@ -1,9 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { ActiveTimer, AppState, Lang, PermissionState, Settings, Theme } from '../types';
+import type {
+  ActiveTimer,
+  AppState,
+  CustomTimer,
+  Lang,
+  PermissionState,
+  Settings,
+  Theme,
+  TimerSet,
+} from '../types';
 import { loadState, saveActiveTimers, saveCustomTimers, saveSettings, saveTimerSets } from '../storage';
 import { STRINGS, type Strings } from '../i18n';
 import { NAME_MAX_LENGTH, TIMER_MAX_DURATION_SEC } from '../limits';
+import { buildImportPlan, type ImportMode, type ParsedBackup } from '../backup';
 import {
   browserNotificationPermission,
   playCompletionSound,
@@ -31,6 +41,7 @@ type Action =
   | { type: 'ADD_SET'; id: string; name: string; timerIds: string[] }
   | { type: 'UPDATE_SET'; id: string; name: string; timerIds: string[] }
   | { type: 'DELETE_SET'; id: string }
+  | { type: 'SET_DATA'; customTimers: CustomTimer[]; timerSets: TimerSet[]; settings: Settings }
   | { type: 'SET_SETTINGS'; patch: Partial<Settings> };
 
 /** Названия и длительности приходят из форм; здесь — последняя проверка перед состоянием. */
@@ -144,6 +155,15 @@ function timerReducer(state: AppState, action: Action): AppState {
       };
     case 'DELETE_SET':
       return { ...state, timerSets: state.timerSets.filter((set) => set.id !== action.id) };
+    case 'SET_DATA':
+      // Импорт файла: свои таймеры, наборы и настройки заменяются целиком.
+      // Активные таймеры не трогаем — импорт их не касается (PRD §4 п.14).
+      return {
+        ...state,
+        customTimers: action.customTimers,
+        timerSets: action.timerSets,
+        settings: action.settings,
+      };
     case 'SET_SETTINGS':
       return { ...state, settings: { ...state.settings, ...action.patch } };
     default:
@@ -175,8 +195,13 @@ interface TimerContextValue {
   setLanguage: (lang: Lang) => void;
   setVibration: (enabled: boolean) => void;
   setTheme: (theme: Theme) => void;
-  /** Показать всплывающее сообщение (используется экспортом данных). */
+  /** Показать всплывающее сообщение (используется экспортом/импортом данных). */
   showToast: (message: string) => void;
+  /**
+   * Импорт проверенных данных из файла: «merge» дополняет, «replace» заменяет
+   * свои таймеры и наборы. Возвращает, сколько записей реально добавлено.
+   */
+  importData: (backup: ParsedBackup, mode: ImportMode) => { timers: number; sets: number };
 }
 
 const TimerContext = createContext<TimerContextValue | null>(null);
@@ -326,6 +351,20 @@ export function TimerProvider({ userId, children }: { userId: string; children: 
   );
   const setTheme = useCallback((theme: Theme) => dispatch({ type: 'SET_SETTINGS', patch: { theme } }), []);
 
+  const importData = useCallback(
+    (backup: ParsedBackup, mode: ImportMode) => {
+      const plan = buildImportPlan(state, backup, mode);
+      dispatch({
+        type: 'SET_DATA',
+        customTimers: plan.customTimers,
+        timerSets: plan.timerSets,
+        settings: plan.settings,
+      });
+      return { timers: plan.addedTimers, sets: plan.addedSets };
+    },
+    [state]
+  );
+
   // Механизм тем: атрибут data-theme на <html> включает блок токенов из utils.css.
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.settings.theme);
@@ -354,6 +393,7 @@ export function TimerProvider({ userId, children }: { userId: string; children: 
       setVibration,
       setTheme,
       showToast,
+      importData,
     }),
     [
       state,
@@ -377,6 +417,7 @@ export function TimerProvider({ userId, children }: { userId: string; children: 
       setVibration,
       setTheme,
       showToast,
+      importData,
     ]
   );
 
