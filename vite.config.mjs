@@ -19,7 +19,22 @@ function stripCspInDev() {
   };
 }
 
+/**
+ * Базовый путь приложения. На GitHub Pages сайт живёт в подкаталоге
+ * `/cooking-timer/`, поэтому сборка в CI запускается с `BASE_PATH=/cooking-timer/`.
+ * Без переменной окружения base остаётся `/` — dev-сервер и preview работают как раньше.
+ * Принимается и полный URL (например, для CDN): он используется без изменений.
+ */
+function resolveBase(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!value) return '/';
+  const withTrailingSlash = value.endsWith('/') ? value : `${value}/`;
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(withTrailingSlash)) return withTrailingSlash;
+  return withTrailingSlash.startsWith('/') ? withTrailingSlash : `/${withTrailingSlash}`;
+}
+
 export default defineConfig({
+  base: resolveBase(process.env.BASE_PATH),
   plugins: [react(), tailwindcss(), stripCspInDev()],
   resolve: {
     alias: {
