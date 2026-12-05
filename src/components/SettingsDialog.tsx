@@ -1,17 +1,34 @@
 import { useTimers } from '../context/TimerContext';
 import { THEMES } from '../themes';
 import type { Theme } from '../types';
+import { backupFileName, buildBackup, serializeBackup } from '../backup';
 import { CheckIcon } from './Icons';
 import { Switch } from './ui/switch';
+import { Button } from './ui/button';
 
-/** Содержимое модального окна настроек: тема оформления и вибрация (язык — в шапке). */
+/** Содержимое модального окна настроек: тема оформления, вибрация и блок «Данные». */
 export function SettingsDialog() {
-  const { state, t, setVibration, setTheme } = useTimers();
+  const { state, t, setVibration, setTheme, showToast } = useTimers();
+  const isFoodTheme = state.settings.theme === 'food';
 
   const themeLabels: Record<Theme, string> = {
     minimal: t.themeMinimal,
     food: t.themeFood,
     dream: t.themeDream,
+  };
+
+  /** Экспорт: файл kitchen-timer-backup-ГГГГ-ММ-ДД.json через Blob и ссылку с download. */
+  const handleExport = () => {
+    const file = serializeBackup(buildBackup(state));
+    const blob = new Blob([file], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = backupFileName();
+    link.rel = 'noopener';
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast(t.exportDone);
   };
 
   return (
@@ -54,6 +71,27 @@ export function SettingsDialog() {
           onCheckedChange={setVibration}
           aria-label={t.vibration}
         />
+      </div>
+
+      {/* Блок «Данные»: экспорт своих таймеров и наборов в файл (PRD §4 п.14). */}
+      <div className="settings-block">
+        <span className="settings-row__label">{t.data}</span>
+        <div className="data-actions">
+          <Button
+            type="button"
+            variant="primary"
+            className="h-11 w-auto px-4 text-[15px] font-semibold"
+            onClick={handleExport}
+          >
+            {isFoodTheme && (
+              <span className="card-emoji" aria-hidden="true">
+                💾
+              </span>
+            )}
+            {t.exportData}
+          </Button>
+        </div>
+        <p className="data-hint">{t.dataHint}</p>
       </div>
     </div>
   );

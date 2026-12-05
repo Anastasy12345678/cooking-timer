@@ -64,6 +64,10 @@ export interface Strings {
   setMinTimers: string;
   noSets: string;
   noSetsHint: string;
+  data: string;
+  dataHint: string;
+  exportData: string;
+  exportDone: string;
 }
 
 const ru: Strings = {
@@ -130,6 +134,11 @@ const ru: Strings = {
   setMinTimers: 'Выберите минимум 2 таймера',
   noSets: 'Наборов пока нет',
   noSetsHint: 'Нажмите «+ Добавить», чтобы создать набор',
+  data: 'Данные',
+  dataHint:
+    'Всё хранится только в этом браузере. Экспорт в файл поможет перенести свои таймеры и наборы на другое устройство.',
+  exportData: 'Экспорт в файл',
+  exportDone: 'Данные сохранены в файл',
 };
 
 const en: Strings = {
@@ -196,6 +205,11 @@ const en: Strings = {
   setMinTimers: 'Select at least 2 timers',
   noSets: 'No sets yet',
   noSetsHint: 'Tap "+ Add" to create a set',
+  data: 'Data',
+  dataHint:
+    'Everything is stored in this browser only. Exporting to a file helps move your timers and sets to another device.',
+  exportData: 'Export to file',
+  exportDone: 'Data saved to file',
 };
 
 export const STRINGS: Record<Lang, Strings> = { ru, en };

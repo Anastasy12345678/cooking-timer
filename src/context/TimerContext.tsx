@@ -175,6 +175,8 @@ interface TimerContextValue {
   setLanguage: (lang: Lang) => void;
   setVibration: (enabled: boolean) => void;
   setTheme: (theme: Theme) => void;
+  /** Показать всплывающее сообщение (используется экспортом данных). */
+  showToast: (message: string) => void;
 }
 
 const TimerContext = createContext<TimerContextValue | null>(null);
@@ -351,6 +353,7 @@ export function TimerProvider({ userId, children }: { userId: string; children: 
       setLanguage,
       setVibration,
       setTheme,
+      showToast,
     }),
     [
       state,
@@ -373,6 +376,7 @@ export function TimerProvider({ userId, children }: { userId: string; children: 
       setLanguage,
       setVibration,
       setTheme,
+      showToast,
     ]
   );
 

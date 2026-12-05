@@ -718,6 +718,51 @@ button {
   gap: 12px;
 }
 
+/* Блок «Данные» в окне настроек: экспорт и импорт JSON-файла (PRD §4 п.14).
+   Кнопки — обычные shadcn-варианты (primary / surface) на токенах текущей темы,
+   поэтому блок читается в «Минимал», «Еде» и «Мечте» без отдельных правил. */
+
+.data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.data-hint {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--surface-text-2);
+}
+
+.data-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.data-confirm__text {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--surface-text);
+}
+
+/* Нативное поле выбора файла: скрыто визуально, но остаётся в DOM
+   и открывается кнопкой «Импорт из файла». */
+.data-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .theme-option {
   position: relative;
   display: flex;
