@@ -29,7 +29,7 @@
 
 | Ключ | Что хранится | Формат | Когда читается | Когда пишется |
 |---|---|---|---|---|
-| `users` | Все зарегистрированные пользователи | `User[]` (JSON-массив) | Перед любой операцией входа/регистрации/сброса: `loadSession`, `registerUser`, `loginUser`, `findUser`, `resetPassword` (`src/auth.ts`); один раз при старте — из `loadSession` в `AuthProvider` | `registerUser` — дописывает нового пользователя; `resetPassword` — перезаписывает `password` существующей записи. Никогда не удаляется приложением |
+| `users` | Все зарегистрированные пользователи | `User[]` (JSON-массив) | Перед любой операцией входа/регистрации/сброса: `loadSession`, `registerUser`, `loginUser`, `userExists`, `resetPassword` (`src/auth.ts`); один раз при старте — из `loadSession` в `AuthProvider` | `registerUser` — дописывает нового пользователя (соль + хеш PBKDF2); `resetPassword` — перезаписывает соль и хеш записи; `loginUser` — один раз заменяет старый открытый пароль на хеш (миграция). Никогда не удаляется приложением |
 | `session` | Текущий вошедший пользователь | `{ "userId": string }` | Один раз при старте приложения: `AuthProvider` → `loadSession()` (значение проверяется по `users`: если такого `id` больше нет — сеанс считается отсутствующим) | `registerUser` и `loginUser` — через `saveSession`; удаляется `clearSession` по кнопке «Выйти». До первого входа ключа нет |
 | `customTimers.<userId>` | Свои таймеры пользователя | `CustomTimer[]` | При монтировании `TimerProvider` (`loadState`); если своего ключа нет — один раз из старых ключей (см. миграцию) | Эффект `saveCustomTimers` после каждого изменения `state.customTimers` (`ADD_CUSTOM`, `DELETE_CUSTOM`) |
 | `activeTimers.<userId>` | Запущенные/приостановленные/завершённые таймеры | `ActiveTimer[]` | При монтировании `TimerProvider` (`loadState` → `parseActiveTimers`); при этом просроченные таймеры помечаются `done` | Эффект `saveActiveTimers` после каждого изменения `state.activeTimers` (старт, пауза, продолжение, сброс/закрытие, финиш, запуск набора) |
@@ -57,15 +57,38 @@
 
 ```ts
 export interface User {
-  id: string;        // crypto.randomUUID()
-  username: string;  // как ввёл пользователь (trim), сравнение — без учёта регистра
-  password: string;  // как есть, без хеширования (заглушка, PRD §9 п.7)
+  id: string;               // crypto.randomUUID()
+  username: string;         // как ввёл пользователь (trim), сравнение — без учёта регистра, до 32 символов
+  passwordVersion: number;  // версия схемы хранения пароля (сейчас 1)
+  passwordSalt: string;     // соль PBKDF2, 16 случайных байт, base64
+  passwordHash: string;     // хеш PBKDF2-HMAC-SHA-256, 210000 итераций, 32 байта, base64
+  passwordIterations: number; // число итераций, с которым посчитан хеш
+  legacyPassword?: string;  // только у старых записей: открытый пароль, удаляется при первом входе
 }
 ```
 
 ```json
-[{ "id": "6f1c2a9e-6f3c-4a5e-9d0b-2b7c1f0e4a11", "username": "Аня", "password": "1234" }]
+[
+  {
+    "id": "6f1c2a9e-6f3c-4a5e-9d0b-2b7c1f0e4a11",
+    "username": "Аня",
+    "passwordVersion": 1,
+    "passwordSalt": "0m3Q8r5d7Xb1yK4tZpWq9A==",
+    "passwordHash": "9kQ2mV7sT4nR1xJ6bF3pL8dC0yH5wZ7aG2eN4rM6tQk=",
+    "passwordIterations": 210000
+  }
+]
 ```
+
+Пароль не хранится и в примере его нет: соль и хеш намеренно вымышленные. Схема — `src/password.ts`
+(PBKDF2-HMAC-SHA-256 через `crypto.subtle`, соль 16 байт на пользователя, не меньше 210 000 итераций,
+сравнение без раннего выхода). Открытый пароль нигде не сохраняется: ни в `users`, ни в `session`, ни в логах.
+
+**Миграция старых записей.** Если у записи нет `passwordHash`, но есть старое поле `password` (пароль
+открытым текстом из прошлых версий), при чтении оно попадает в `legacyPassword`. При первом успешном входе
+пароль сверяется с `legacyPassword`, сразу пересчитывается в хеш, записывается поверх записи, а открытый
+пароль из `localStorage` удаляется. До первого входа старая запись остаётся как была — иначе пользователь
+потерял бы доступ.
 
 ### Session (`session`)
 
@@ -183,7 +206,7 @@ export interface ActiveTimer {
 ```ts
 export interface TimerSet {
   id: string;
-  name: string;        // один текст, до 24 символов, не переводится
+  name: string;        // один текст, до 60 символов, не переводится
   timerIds: string[];  // id пресетов и/или id своих таймеров, минимум 2 при сохранении
 }
 ```
@@ -261,10 +284,12 @@ erDiagram
 3. **Просроченные таймеры при чтении.** `parseActiveTimers(value, now)`: таймер со `status: 'running'` и `endTime <= now` превращается в `{ status: 'done', remainingMs: 0 }` — при следующем открытии видна карточка «Готово» с кнопкой «Закрыть». Звук/вибрация/уведомление в этот момент **не** воспроизводятся (момент был пропущен).
 4. **Восстановление паузы.** `paused` без `remainingMs` (старые/битые данные) получает `remainingMs = max(0, endTime − (pausedAt ?? now))`.
 5. **Значения по умолчанию.** Если ключа нет или JSON не разбирается — используются: `[]` для `customTimers`/`activeTimers`, `DEFAULT_SETTINGS` для `settings`, встроенные «Ужин» и «Рыбный ужин» для `sets` (создаются и сразу сохраняются). Невалидные элементы массивов отбрасываются, а не роняют загрузку:
-   - `customTimers`: нужны `id`/`name` (string) и `durationSec` (number > 0);
-   - `activeTimers`: нужны `id`/`name` (string), `durationSec`/`endTime` (number) и допустимый `status`;
+   - `customTimers`: нужны `id` (string), `name` (string) и `durationSec` — конечное число 1…86 459; имя обрезается по trim и до 60 символов;
+   - `activeTimers`: нужны `id`/`name`, `durationSec` (конечное число 1…86 459), `endTime` (конечное число ≥ 0) и допустимый `status`; `pausedAt`/`remainingMs`, если есть, тоже проверяются как конечные числа;
    - `settings`: каждое поле проверяется отдельно, неправильное заменяется значением по умолчанию;
-   - `sets`: нужны `id`/`name` (string) и `timerIds` — массив строк.
+   - `sets`: нужны `id`/`name` (string) и `timerIds` — массив строк; лишние элементы отбрасываются;
+   - все числовые поля проверяются через `Number.isFinite`: `NaN`, `Infinity`, отрицательные значения не попадают в состояние;
+   - каждый список ограничен 500 записями (`MAX_STORED_ITEMS`), имя — 60 символами (`NAME_MAX_LENGTH`); ограничения — `src/limits.ts`.
 6. **Миграция старых ключей.** При первом открытии после обновления данные из `customTimers` / `activeTimers` / `settings` и их `kitchenTimer.*`-двойников переносятся в ключи первого вошедшего пользователя, старые ключи удаляются (см. раздел (б)).
 7. **Сеанс.** `session` в `localStorage` означает, что после F5 приложение открывается сразу на своих данных, без повторного ввода пароля.
 8. **Настройки и тема.** `settings.<userId>` читается при монтировании провайдера, тема применяется атрибутом `data-theme` на `<html>`; до входа принудительно ставится `minimal` (`AuthScreen`).
@@ -273,8 +298,8 @@ erDiagram
 
 ## (е) Ограничения
 
-1. **Пароли хранятся открытым текстом** (`users[].password`) — без хеширования, соли и сервера. Любой с доступом к профилю браузера (DevTools → Application → Local Storage) читает и пароли, и все данные. Это осознанная заглушка (PRD §9 п.7, §12), не для продакшена.
-2. **«Забыли пароль?» — не восстановление доступа:** письмо не отправляется, личность не проверяется, пароль просто перезаписывается по имени пользователя.
+1. **Пароли хешируются, но остаются в браузере.** В `users` лежат соль, хеш PBKDF2-SHA-256 (210 000 итераций) и версия схемы — открытого пароля там нет (`src/password.ts`). Но `localStorage` читается любым скриптом на этом домене: хеш с солью снижает ущерб от прямого чтения пароля, однако не защищает от офлайн-перебора по украденному хешу. Сервера, `httpOnly`-cookie и rate limiting нет — поэтому это по-прежнему прототип, а не продакшен. Подробнее — [SECURITY-AUDIT.md](./SECURITY-AUDIT.md).
+2. **«Забыли пароль?» — не восстановление доступа:** письмо не отправляется, личность не проверяется, новый пароль просто перезаписывается (уже хешем) по имени пользователя.
 3. **Сеанс подменяем:** `session` — обычная запись `{ userId }` в `localStorage`; её можно изменить вручную и «войти» под другим пользователем без пароля. Изоляция данных сделана префиксом ключа, а не правами доступа.
 4. **Данные живут в одном браузере и одном профиле.** Другой браузер, другое устройство, режим инкогнито (после закрытия) и другой профиль ОС — это разные хранилища: там будет пусто.
 5. **Лимит `localStorage` около 5 МБ на origin** (зависит от браузера). При переполнении `setItem` бросает исключение, оно гасится `try/catch` — приложение продолжает работать в памяти, но изменения перестают сохраняться. Для текущих объёмов (десятки таймеров и наборов) лимит неактуален.
@@ -313,7 +338,9 @@ erDiagram
 | Файл | Роль в хранении |
 |---|---|
 | `src/types.ts` | типы `User`, `Session`-подобная структура (`userId`), `CustomTimer`, `ActiveTimer`, `TimerSet`, `Settings`, `AppState` |
-| `src/auth.ts` | ключи `users` / `session`: `loadSession`, `registerUser`, `loginUser`, `findUser`, `resetPassword`, `clearSession` |
+| `src/auth.ts` | ключи `users` / `session`: `loadSession`, `registerUser`, `loginUser`, `userExists`, `resetPassword`, `clearSession`, миграция старых открытых паролей |
+| `src/password.ts` | PBKDF2-HMAC-SHA-256 через `crypto.subtle`: `createPasswordRecord`, `verifyPassword`, соль 16 байт, 210 000 итераций |
+| `src/limits.ts` | общие ограничения ввода: длины имён, диапазон времени таймера, минимум пароля, лимит записей из хранилища |
 | `src/storage.ts` | ключи `customTimers.<userId>` / `activeTimers.<userId>` / `settings.<userId>` / `sets.<userId>`, чтение с миграцией, `parse*`-валидация, `save*` |
 | `src/presets.ts` | константы пресетов и встроенных наборов, `resolveSetTimers`, `setLongestDurationSec` |
 | `src/context/TimerContext.tsx` | `useReducer` над `AppState`, `loadState(userId)`, четыре эффекта записи, завершение таймеров |
