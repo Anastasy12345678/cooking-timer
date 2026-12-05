@@ -1,0 +1,99 @@
+name: CI
+
+# Тесты → сборка → публикация на GitHub Pages → smoke-проверка опубликованной версии.
+# Публикация выполняется только из main (push или ручной запуск workflow_dispatch),
+# на pull request прогоняются только проверки и сборка.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# По умолчанию — только чтение репозитория; права на запись выдаются
+# единственному job, который публикует сайт (см. deploy.permissions).
+permissions:
+  contents: read
+
+# Одна публикация за раз: параллельные деплои на Pages не запускаем
+# и начатую публикацию не отменяем (cancel-in-progress: false).
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Проверки, тесты и сборка
+    runs-on: ubuntu-latest
+    steps:
+      - name: Клонировать репозиторий
+        uses: actions/checkout@v4
+
+      - name: Установить Node.js 22 с кэшем npm
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Установить зависимости
+        run: npm ci
+
+      - name: Проверить типы
+        run: npx tsc --noEmit
+
+      - name: Прогнать тесты
+        run: npm test
+
+      # Уязвимости на production-зависимостях не скрываем: шаг и его вывод видны
+      # в логах, но публикацию не блокируют — исправление зависимостей отдельная задача.
+      - name: Аудит production-зависимостей
+        continue-on-error: true
+        run: npm audit --omit=dev --audit-level=high
+
+      # Сайт на GitHub Pages живёт в подкаталоге /cooking-timer/ — base берётся
+      # из BASE_PATH (см. vite.config.mjs); локально base остаётся «/».
+      - name: Собрать сайт для GitHub Pages
+        run: npm run build
+        env:
+          BASE_PATH: /cooking-timer/
+
+      - name: Загрузить артефакт сайта
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    name: Публикация на GitHub Pages
+    needs: test
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Опубликовать сайт
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  smoke:
+    name: Smoke-проверка опубликованной версии
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Клонировать репозиторий
+        uses: actions/checkout@v4
+
+      - name: Установить Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # Проверка терпеливая: GitHub Pages может отдавать старую версию или 404
+      # до минуты после публикации, поэтому scripts/smoke.mjs повторяет попытки.
+      - name: Проверить опубликованную версию
+        run: node scripts/smoke.mjs
+        env:
+          SMOKE_URL: https://anastasy12345678.github.io/cooking-timer/
