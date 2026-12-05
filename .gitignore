@@ -1,0 +1,11 @@
+node_modules
+dist
+build
+.env
+.env.*
+!.env.example
+.npm-cache
+.verify
+.tmp
+*.log
+.DS_Store
