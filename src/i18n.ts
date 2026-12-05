@@ -44,6 +44,8 @@ export interface Strings {
   authPasswordsMismatch: string;
   authPasswordChanged: string;
   authBackToLogin: string;
+  authUsernameTooLong: string;
+  authCryptoUnavailable: string;
   theme: string;
   themeMinimal: string;
   themeFood: string;
@@ -102,10 +104,12 @@ const ru: Strings = {
   authUserNotFound: 'Пользователь не найден',
   authNewPassword: 'Новый пароль',
   authRepeatPassword: 'Повторите пароль',
-  authPasswordTooShort: 'Пароль должен быть не короче 4 символов',
+  authPasswordTooShort: 'Пароль должен быть не короче 8 символов',
   authPasswordsMismatch: 'Пароли не совпадают',
   authPasswordChanged: 'Пароль изменён',
   authBackToLogin: 'Назад ко входу',
+  authUsernameTooLong: 'Имя пользователя — не длиннее 32 символов',
+  authCryptoUnavailable: 'Браузер не может безопасно проверить пароль: нужен https или localhost',
   theme: 'Тема оформления',
   themeMinimal: 'Минимал',
   themeFood: 'Еда',
@@ -164,10 +168,12 @@ const en: Strings = {
   authUserNotFound: 'User not found',
   authNewPassword: 'New password',
   authRepeatPassword: 'Repeat password',
-  authPasswordTooShort: 'Password must be at least 4 characters',
+  authPasswordTooShort: 'Password must be at least 8 characters',
   authPasswordsMismatch: 'Passwords do not match',
   authPasswordChanged: 'Password changed',
   authBackToLogin: 'Back to sign in',
+  authUsernameTooLong: 'Username must be at most 32 characters',
+  authCryptoUnavailable: 'This browser cannot check the password securely: https or localhost required',
   theme: 'Theme',
   themeMinimal: 'Minimal',
   themeFood: 'Food',

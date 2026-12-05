@@ -48,9 +48,22 @@ export interface AppState {
   settings: Settings;
 }
 
-/** Пользователь прототипа авторизации (без сервера). */
+/**
+ * Пользователь прототипа авторизации (без сервера).
+ * Пароль не хранится: только соль, хеш PBKDF2, число итераций и версия схемы
+ * (`src/password.ts`). Открытый пароль из старых версий живёт лишь до первого входа.
+ */
 export interface User {
   id: string;
   username: string;
-  password: string;
+  /** Версия схемы хранения пароля (1 — PBKDF2-HMAC-SHA-256). */
+  passwordVersion: number;
+  /** Соль в base64, 16 случайных байт. */
+  passwordSalt: string;
+  /** Хеш PBKDF2 в base64. */
+  passwordHash: string;
+  /** Число итераций, с которым посчитан хеш. */
+  passwordIterations: number;
+  /** Устаревший открытый пароль: удаляется при первом успешном входе. */
+  legacyPassword?: string;
 }

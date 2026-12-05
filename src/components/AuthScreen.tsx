@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { STRINGS } from '../i18n';
-import { findUser, resetPassword } from '../auth';
+import { resetPassword, userExists } from '../auth';
 import type { AuthError } from '../auth';
+import { PASSWORD_MIN_LENGTH, USERNAME_MAX_LENGTH } from '../limits';
 import { DEFAULT_THEME } from '../themes';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -17,10 +18,13 @@ const ERROR_TEXT: Record<AuthError, string> = {
   userExists: t.authUserExists,
   badCredentials: t.authBadCredentials,
   userNotFound: t.authUserNotFound,
+  usernameTooLong: t.authUsernameTooLong,
+  passwordTooShort: t.authPasswordTooShort,
+  cryptoUnavailable: t.authCryptoUnavailable,
 };
 
-/** Минимальная длина нового пароля в заглушке «Забыли пароль?». */
-const MIN_PASSWORD_LENGTH = 4;
+/** Минимальная длина нового пароля: только регистрация и смена («Забыли пароль?»). */
+const MIN_PASSWORD_LENGTH = PASSWORD_MIN_LENGTH;
 
 type Mode = 'login' | 'register';
 /** Экраны карточки: вход/регистрация и два шага сброса пароля. */
@@ -48,6 +52,8 @@ export function AuthScreen() {
   const [repeatError, setRepeatError] = useState<string | null>(null);
   // Сообщение после успешного сброса (показывается на форме входа).
   const [notice, setNotice] = useState<string | null>(null);
+  // Хеширование пароля асинхронное: не даём отправить форму дважды.
+  const [pending, setPending] = useState(false);
 
   // До входа используется тема по умолчанию (у пользователя ещё нет настроек).
   useEffect(() => {
@@ -85,10 +91,16 @@ export function AuthScreen() {
     setView('login');
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const result = view === 'register' ? signUp(username, password) : signIn(username, password);
-    setError(result);
+    if (pending) return;
+    setPending(true);
+    try {
+      const result = view === 'register' ? await signUp(username, password) : await signIn(username, password);
+      setError(result);
+    } finally {
+      setPending(false);
+    }
   };
 
   // Шаг 1: проверяем только наличие пользователя — письмо не отправляется.
@@ -100,7 +112,12 @@ export function AuthScreen() {
       setLinkSent(false);
       return;
     }
-    if (!findUser(name)) {
+    if (name.length > USERNAME_MAX_LENGTH) {
+      setResetError(t.authUsernameTooLong);
+      setLinkSent(false);
+      return;
+    }
+    if (!userExists(name)) {
       setResetError(t.authUserNotFound);
       setLinkSent(false);
       return;
@@ -109,9 +126,10 @@ export function AuthScreen() {
     setLinkSent(true);
   };
 
-  // Шаг 2: проверяем поля и перезаписываем пароль в users.
-  const handleResetConfirm = (event: FormEvent<HTMLFormElement>) => {
+  // Шаг 2: проверяем поля и сохраняем новый пароль уже хешем (PBKDF2).
+  const handleResetConfirm = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (pending) return;
 
     let passwordError: string | null = null;
     if (!newPassword) passwordError = t.authPasswordRequired;
@@ -125,7 +143,14 @@ export function AuthScreen() {
     setRepeatError(repeatMessage);
     if (passwordError || repeatMessage) return;
 
-    const result = resetPassword(resetName, newPassword);
+    setPending(true);
+    let result: Awaited<ReturnType<typeof resetPassword>>;
+    try {
+      result = await resetPassword(resetName, newPassword);
+    } finally {
+      setPending(false);
+    }
+
     if (!result.ok) {
       // Пользователь исчез из localStorage между шагами — возвращаем на шаг 1.
       clearReset();
@@ -179,6 +204,7 @@ export function AuthScreen() {
               <Input
                 id="auth-username"
                 type="text"
+                maxLength={USERNAME_MAX_LENGTH}
                 value={username}
                 autoComplete="username"
                 onChange={(event) => {
@@ -213,7 +239,12 @@ export function AuthScreen() {
             {notice && <p className="auth__note auth__note--ok">{notice}</p>}
             {error && <p className="error">{ERROR_TEXT[error]}</p>}
 
-            <Button type="submit" variant="primary" className="mt-2 min-h-12 self-stretch">
+            <Button
+              type="submit"
+              variant="primary"
+              className="mt-2 min-h-12 self-stretch"
+              disabled={pending}
+            >
               {view === 'login' ? t.login : t.register}
             </Button>
           </form>
@@ -228,6 +259,7 @@ export function AuthScreen() {
               <Input
                 id="reset-username"
                 type="text"
+                maxLength={USERNAME_MAX_LENGTH}
                 value={resetName}
                 autoComplete="username"
                 onChange={(event) => {
@@ -310,7 +342,12 @@ export function AuthScreen() {
               {repeatError && <p className="error">{repeatError}</p>}
             </div>
 
-            <Button type="submit" variant="primary" className="mt-2 min-h-12 self-stretch">
+            <Button
+              type="submit"
+              variant="primary"
+              className="mt-2 min-h-12 self-stretch"
+              disabled={pending}
+            >
               {t.save}
             </Button>
 

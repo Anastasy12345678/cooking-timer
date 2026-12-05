@@ -6,8 +6,9 @@ import type { AuthError } from '../auth';
 
 interface AuthContextValue {
   user: User | null;
-  signIn: (username: string, password: string) => AuthError | null;
-  signUp: (username: string, password: string) => AuthError | null;
+  /** Проверка пароля идёт по хешу PBKDF2, поэтому вход и регистрация асинхронные. */
+  signIn: (username: string, password: string) => Promise<AuthError | null>;
+  signUp: (username: string, password: string) => Promise<AuthError | null>;
   signOut: () => void;
 }
 
@@ -17,15 +18,15 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(() => loadSession());
 
-  const signIn = useCallback((username: string, password: string): AuthError | null => {
-    const result = loginUser(username, password);
+  const signIn = useCallback(async (username: string, password: string): Promise<AuthError | null> => {
+    const result = await loginUser(username, password);
     if (!result.ok) return result.error;
     setUser(result.user);
     return null;
   }, []);
 
-  const signUp = useCallback((username: string, password: string): AuthError | null => {
-    const result = registerUser(username, password);
+  const signUp = useCallback(async (username: string, password: string): Promise<AuthError | null> => {
+    const result = await registerUser(username, password);
     if (!result.ok) return result.error;
     setUser(result.user);
     return null;
